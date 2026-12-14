@@ -39,14 +39,16 @@ export type RuleSetProblemKind =
   | 'unknown-member'
   | 'unknown-superseded';
 /**
- * One problem, as data for a UI to show. `ids` are the sets and rules
- * involved, the set first where there is one; `message` says it for a person;
- * `blocking` is whether a game may start while it stands, the same for every
- * host.
+ * One problem, as data for a UI to show. `ids` are the sets involved, and for
+ * `unknown-member` and `unknown-superseded` the unknown id after its set;
+ * `rules`, for a `conflict`, are the registered rules both sets replace;
+ * `message` says it for a person; `blocking` is whether a game may start while
+ * it stands, the same for every host.
  */
 export type RuleSetProblem = {
   kind: RuleSetProblemKind;
   ids: string[];
+  rules?: string[];
   message: string;
   blocking: boolean;
 };
