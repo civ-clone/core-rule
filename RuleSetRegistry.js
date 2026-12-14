@@ -905,6 +905,7 @@ class RuleSetRegistry {
             report({
                 kind: 'conflict',
                 ids: [first.id(), second.id()],
+                rules: shared,
                 message: `Rule sets '${first.id()}' and '${second.id()}' both replace ` +
                     `${shared.map((rule) => `'${rule}'`).join(', ')}, and only one ` +
                     'of them can be in force.',

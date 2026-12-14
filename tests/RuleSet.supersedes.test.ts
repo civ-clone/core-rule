@@ -420,6 +420,8 @@ describe('RuleSetRegistry conflicts', (): void => {
       { kind: 'conflict', ids: ['first', 'second'], blocking: true },
     ]);
     expect(sets.validate()[0].message).to.match(/'a'/);
+    // The contested rule as data, for a host to name (civ-clone/web-renderer#962).
+    expect(sets.validate()[0].rules).to.eql(['a']);
     expect((): void => sets.check()).to.throw(RuleSetConflictError);
 
     sets.set('second', false);
@@ -453,6 +455,8 @@ describe('RuleSetRegistry conflicts', (): void => {
     expect(problems(sets)).to.eql([
       { kind: 'conflict', ids: ['first', 'second'], blocking: true },
     ]);
+    // The rule itself, not the set that holds it.
+    expect(sets.validate()[0].rules).to.eql(['a']);
   });
 
   it('should not report two sets where one supersedes the other, carried through', (): void => {
