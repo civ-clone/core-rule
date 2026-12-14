@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.instance = exports.RuleRegistry = exports.DuplicateRuleIdError = exports.UnknownRuleError = void 0;
 const EntityRegistry_1 = require("@civ-clone/core-registry/EntityRegistry");
 const Rule_1 = require("./Rule");
+const Placed_1 = require("./Priorities/Placed");
 class UnknownRuleError extends Error {
 }
 exports.UnknownRuleError = UnknownRuleError;
@@ -40,11 +41,55 @@ class RuleRegistry extends EntityRegistry_1.EntityRegistry {
      * when the target's own priority later changes. Position is what `before`
      * means, so position is what gets set.
      *
+     * A constraint comes from `before`/`after`, or from the rule's own priority
+     * (`Before`, `After`). Its target counts only if it is registered and of
+     * the rule's own class: one of another class is treated as missing, so a
+     * misdirected id can't move a rule, and `get` never depends on another
+     * type's rules. With no target, the rule stays where its own priority puts
+     * it, as it would with no constraint, and so does a rule in a cycle (a after
+     * b, b after a). A target that is present is in place, wherever that is (at
+     * its own priority, if its own target is missing or it is in a cycle), so a
+     * rule can name one that is itself placed or unplaced: chains resolve,
+     * whatever order they were registered in. A disabled target still anchors.
+     *
      * `Array.prototype.sort` is stable, so rules with equal priority keep
      * registration order and this only moves what asked to be moved.
      */
     _ordered(sorted) {
-        const result = sorted.filter((rule) => !this._constraints.has(rule));
+        const present = new Set(sorted), targetOf = (rule) => {
+            const constraint = this._constraints.get(rule);
+            if (constraint === undefined) {
+                return null;
+            }
+            const target = this._byId.get(constraint.id);
+            return target !== undefined &&
+                target !== rule &&
+                target.constructor === rule.constructor &&
+                present.has(target)
+                ? target
+                : null;
+        }, 
+        // Whether a rule is placed against its target: the target is present, and following targets from the rule
+        //  doesn't come back to it. A target that is itself unplaced is in place at its own priority.
+        placed = new Map(), isPlaced = (rule) => {
+            if (targetOf(rule) === null) {
+                return false;
+            }
+            const seen = new Set();
+            for (let current = targetOf(rule); current !== null && !seen.has(current); current = targetOf(current)) {
+                if (current === rule) {
+                    return false;
+                }
+                seen.add(current);
+            }
+            return true;
+        };
+        sorted.forEach((rule) => {
+            if (this._constraints.has(rule)) {
+                placed.set(rule, isPlaced(rule));
+            }
+        });
+        const result = sorted.filter((rule) => !placed.get(rule));
         // Grouped by target and side, then each group spliced in as a unit.
         //
         // Inserting one at a time does not work and the test for it says why:
@@ -55,28 +100,29 @@ class RuleRegistry extends EntityRegistry_1.EntityRegistry {
         // which way the loop happens to run.
         const groups = new Map();
         sorted
-            .filter((rule) => this._constraints.has(rule))
+            .filter((rule) => placed.get(rule) === true)
             .forEach((rule) => {
             var _a;
-            const { side, id } = this._constraints.get(rule);
-            const key = `${side}:${id}`;
-            groups.set(key, [...((_a = groups.get(key)) !== null && _a !== void 0 ? _a : []), rule]);
+            const target = targetOf(rule), group = (_a = groups.get(target)) !== null && _a !== void 0 ? _a : { after: [], before: [] };
+            group[this._constraints.get(rule).side].push(rule);
+            groups.set(target, group);
         });
-        groups.forEach((rules, key) => {
-            const side = key.slice(0, key.indexOf(':'));
-            const id = key.slice(key.indexOf(':') + 1);
-            const target = this._byId.get(id);
-            const at = target ? result.indexOf(target) : -1;
-            if (at === -1) {
-                // The target is gone — unregistered, or replaced by something
-                // unnamed. Keep the rules rather than dropping them: a constraint is
-                // about *order*, and losing a rule entirely is a worse answer than
-                // ordering it imperfectly.
-                result.push(...rules);
-                return;
+        // A group goes in once its target is in, so a chain goes in from its root:
+        //  each pass places those whose target is already placed.
+        while (groups.size > 0) {
+            const ready = [...groups.keys()].filter((target) => result.includes(target));
+            // Can't happen, as a placed rule's chain of targets ends at an unplaced rule, which is in place: a guard against
+            //  looping forever.
+            if (ready.length === 0) {
+                break;
             }
-            result.splice(side === 'before' ? at : at + 1, 0, ...rules);
-        });
+            ready.forEach((target) => {
+                const { after, before } = groups.get(target);
+                groups.delete(target);
+                result.splice(result.indexOf(target), 0, ...before);
+                result.splice(result.indexOf(target) + 1, 0, ...after);
+            });
+        }
         return result;
     }
     /** The rule registered under `id`, or `null`. */
@@ -234,6 +280,13 @@ class RuleRegistry extends EntityRegistry_1.EntityRegistry {
                     'of them could never be replaced or disabled.');
             }
             this._byId.set(id, rule);
+        });
+        // A rule placed by its priority (`Before`, `After`): `before`/`after` have already set theirs, which wins.
+        rules.forEach((rule) => {
+            const priority = rule.priority();
+            if (!this._constraints.has(rule) && (0, Placed_1.isPlaced)(priority)) {
+                this._constraints.set(rule, priority.placement());
+            }
         });
         super.register(...rules);
         rules.forEach((rule) => this.invalidateCache(rule));

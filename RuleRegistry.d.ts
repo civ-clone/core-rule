@@ -48,6 +48,17 @@ export declare class RuleRegistry
    * when the target's own priority later changes. Position is what `before`
    * means, so position is what gets set.
    *
+   * A constraint comes from `before`/`after`, or from the rule's own priority
+   * (`Before`, `After`). Its target counts only if it is registered and of
+   * the rule's own class: one of another class is treated as missing, so a
+   * misdirected id can't move a rule, and `get` never depends on another
+   * type's rules. With no target, the rule stays where its own priority puts
+   * it, as it would with no constraint, and so does a rule in a cycle (a after
+   * b, b after a). A target that is present is in place, wherever that is (at
+   * its own priority, if its own target is missing or it is in a cycle), so a
+   * rule can name one that is itself placed or unplaced: chains resolve,
+   * whatever order they were registered in. A disabled target still anchors.
+   *
    * `Array.prototype.sort` is stable, so rules with equal priority keep
    * registration order and this only moves what asked to be moved.
    */
