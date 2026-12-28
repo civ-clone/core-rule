@@ -41,6 +41,72 @@ describe('RuleRegistry', () => {
     expect(ruleRegistry.length).to.equal(0);
   });
 
+  it('should refresh cached ancestors when registering a subclass rule', () => {
+    class Parent extends Rule<[], string> {}
+    class Child extends Parent {}
+    class Grandchild extends Child {}
+    class Unrelated extends Rule<[], string> {}
+
+    const registry = new RuleRegistry(),
+      parent = new Parent(new Effect(() => 'parent')),
+      child = new Grandchild(new High(), new Effect(() => 'child')),
+      unrelated = new Unrelated();
+
+    registry.register(parent, unrelated);
+    expect(registry.get(Parent)).to.deep.equal([parent]);
+    expect(registry.get(Child)).to.deep.equal([]);
+    expect(registry.get(Rule)).to.have.length(2);
+    const unaffected = registry.get(Unrelated);
+
+    registry.register(child);
+
+    expect(registry.get(Parent)).to.deep.equal([child, parent]);
+    expect(registry.get(Child)).to.deep.equal([child]);
+    expect(registry.get(Rule)).to.include(child);
+    expect(registry.process(Parent)).to.deep.equal(['child', 'parent']);
+    expect(registry.get(Unrelated)).to.equal(unaffected);
+  });
+
+  it('should remove an unregistered subclass from cached ancestors', () => {
+    class Parent extends Rule<[], string> {}
+    class Child extends Parent {}
+
+    const registry = new RuleRegistry(),
+      parent = new Parent(new Effect(() => 'parent')),
+      child = new Child(new Effect(() => 'child')),
+      disabled = new Parent();
+    disabled.disable();
+    registry.register(parent, child, disabled);
+    expect(registry.get(Parent)).to.deep.equal([parent, child]);
+    expect(registry.process(Parent)).to.deep.equal(['parent', 'child']);
+    expect(registry.get(Rule)).to.deep.equal([parent, child]);
+
+    registry.unregister(child);
+
+    expect(registry.get(Parent)).to.deep.equal([parent]);
+    expect(registry.process(Parent)).to.deep.equal(['parent']);
+    expect(registry.get(Rule)).to.deep.equal([parent]);
+  });
+
+  it('should invalidate cached ancestors by subclass constructor', () => {
+    class Parent extends Rule<[], void> {}
+    class Child extends Parent {}
+    class Unrelated extends Rule<[], void> {}
+
+    const registry = new RuleRegistry();
+    registry.register(new Child(), new Unrelated());
+    const parent = registry.get(Parent),
+      child = registry.get(Child),
+      unrelated = registry.get(Unrelated);
+
+    registry.invalidateCache(Child);
+
+    expect(registry.get(Parent)).not.to.equal(parent);
+    expect(registry.get(Parent)).to.deep.equal(parent);
+    expect(registry.get(Child)).not.to.equal(child);
+    expect(registry.get(Unrelated)).to.equal(unrelated);
+  });
+
   it('should return `Rule`s in `Priority` order', (): void => {
     const ruleRegistry = new RuleRegistry();
 
