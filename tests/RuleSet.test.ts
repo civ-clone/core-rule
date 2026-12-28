@@ -1,7 +1,9 @@
 import {
   DuplicateRuleSetIdError,
+  RuleSetChoice,
   RuleSetCycleError,
   RuleSetRegistry,
+  RuleSetStarts,
   UnknownRuleSetError,
   instance as ruleSetRegistryInstance,
 } from '../RuleSetRegistry';
@@ -501,8 +503,18 @@ describe('RuleSetRegistry', (): void => {
       sets.register(...tree());
       sets.set('group', false);
 
-      expect(sets.choices()).to.eql([{ id: 'group', value: false }]);
+      // All there is to switch off in `all`, as `extras` starts off, so it is `all` that is off
+      //  (civ-clone/web-renderer#2432).
+      expect(sets.choices()).to.eql([{ id: 'all', value: false }]);
 
+      sets.set('extras', true);
+
+      expect(sets.choices()).to.eql([
+        { id: 'group', value: false },
+        { id: 'extras', value: true },
+      ]);
+
+      sets.set('extras', false);
       sets.set('a', true);
 
       expect(sets.choices()).to.eql([{ id: 'b', value: false }]);
@@ -514,7 +526,7 @@ describe('RuleSetRegistry', (): void => {
 
       sets.set('all', false);
 
-      expect(sets.choices()).to.eql([{ id: 'group', value: false }]);
+      expect(sets.choices()).to.eql([{ id: 'all', value: false }]);
     });
 
     it('should say a choice, and what is set beneath any alternative', (): void => {
@@ -529,7 +541,7 @@ describe('RuleSetRegistry', (): void => {
       sets.set('all', false);
 
       expect(sets.choices()).to.eql([
-        { id: 'group', value: false },
+        { id: 'all', value: false },
         { id: 'choice', value: 'other' },
         { id: 'f', value: false },
       ]);
@@ -564,6 +576,171 @@ describe('RuleSetRegistry', (): void => {
       later.sets.restore(sets.choices());
 
       expect(later.ran()).to.eql(['d', 'e', 'f']);
+    });
+
+    describe('a set all off, some of which starts off (civ-clone/web-renderer#2432)', (): void => {
+      // `parent` as version 1 had it, and as a later one does: `added` starts on, and `flipped`, which started off,
+      //  does too.
+      const then = (): RuleSet =>
+          new RuleSet(
+            'parent',
+            new RuleSet('one', 'a'),
+            new RuleSet('two', 'b'),
+            new RuleSet('flipped', { enabled: false }, 'c')
+          ),
+        now = (): RuleSet =>
+          new RuleSet(
+            'parent',
+            new RuleSet('one', 'a'),
+            new RuleSet('two', 'b'),
+            new RuleSet('flipped', 'c'),
+            new RuleSet('added', 'd'),
+            new RuleSet('off-still', { enabled: false }, 'e')
+          ),
+        // As version 1 said it was all off.
+        allOffThen: RuleSetChoice[] = [
+          { id: 'one', value: false },
+          { id: 'two', value: false },
+        ],
+        later = (
+          starts: RuleSetStarts = { '1': ['one', 'two'] }
+        ): ReturnType<typeof setUp> => {
+          const made = setUp();
+
+          made.sets.register(now());
+          made.sets.recordStarts('parent', 'filler', starts);
+
+          return made;
+        };
+
+      it('should say so, so that what it gains later is off too', (): void => {
+        const before = setUp(),
+          after = later();
+
+        before.sets.register(then());
+        before.sets.set('one', false);
+
+        expect(before.sets.choices()).to.eql([{ id: 'one', value: false }]);
+
+        before.sets.set('two', false);
+
+        expect(before.sets.choices()).to.eql([{ id: 'parent', value: false }]);
+
+        after.sets.restore(before.sets.choices());
+
+        expect(after.ran()).to.eql(['f']);
+        expect(after.sets.choices()).to.eql([{ id: 'parent', value: false }]);
+      });
+
+      it('should say nothing of one that starts all off, nor of its whole when all of it is switched on', (): void => {
+        const { sets } = setUp();
+
+        sets.register(
+          then(),
+          new RuleSet('starts-off', { enabled: false }, 'd', 'e')
+        );
+
+        expect(sets.choices()).to.eql([]);
+
+        sets.set('parent', true);
+
+        expect(sets.choices()).to.eql([{ id: 'flipped', value: true }]);
+      });
+
+      it('should put back a save made before it said so, with what it has gained off', (): void => {
+        const { sets, ran } = later();
+
+        expect(sets.restore(allOffThen, { filler: '1' })).to.eql([]);
+        expect(ran()).to.eql(['f']);
+        expect(sets.choices()).to.eql([{ id: 'parent', value: false }]);
+      });
+
+      it('should take the same list as it stands from a host setting up a game, and from a version not recorded', (): void => {
+        const { sets, ran } = later();
+
+        [undefined, {}, { filler: '2' }, { other: '1' }].forEach((madeWith) => {
+          sets.restore(allOffThen, madeWith);
+
+          expect(ran()).to.eql(['c', 'd', 'f']);
+          expect(sets.choices()).to.eql(allOffThen);
+        });
+      });
+
+      it('should leave alone a save at its defaults, with only some off, or with something on', (): void => {
+        const { sets, ran } = later(),
+          madeWith = { filler: '1' };
+
+        sets.restore([], madeWith);
+
+        expect(ran()).to.eql(['a', 'b', 'c', 'd', 'f']);
+
+        sets.restore([{ id: 'one', value: false }], madeWith);
+
+        expect(ran()).to.eql(['b', 'c', 'd', 'f']);
+
+        ['flipped', 'c', 'gone'].forEach((id) => {
+          sets.restore([...allOffThen, { id, value: true }], madeWith);
+
+          expect(ran()).to.eql(['c', 'd', 'f']);
+        });
+      });
+
+      it('should want everything off that any build of the version started on', (): void => {
+        const { sets, ran } = later({ '1': ['one', 'two', 'flipped'] });
+
+        sets.restore(allOffThen, { filler: '1' });
+
+        expect(ran()).to.eql(['c', 'd', 'f']);
+
+        sets.restore([...allOffThen, { id: 'flipped', value: false }], {
+          filler: '1',
+        });
+
+        expect(ran()).to.eql(['f']);
+      });
+
+      it('should do so for a set within another, leaving the rest, and keep what a choice beneath it picked', (): void => {
+        const { sets, ran } = setUp();
+
+        sets.register(
+          new RuleSet(
+            'outer',
+            new RuleSet(
+              'inner',
+              'a',
+              'b',
+              new RuleSet('level', { exclusive: true }, 'c', 'd')
+            ),
+            'e'
+          )
+        );
+        sets.recordStarts('inner', 'filler', { '1': ['a'] });
+        sets.restore(
+          [
+            { id: 'a', value: false },
+            { id: 'level', value: 'd' },
+          ],
+          { filler: '1' }
+        );
+
+        expect(ran()).to.eql(['d', 'e', 'f']);
+      });
+
+      it('should forget what was recorded once disposed, and pay no mind to a set that is not here', (): void => {
+        const { sets, ran } = setUp();
+
+        sets.recordStarts('parent', 'filler', { '1': ['one'] });
+
+        expect(
+          sets.restore([{ id: 'one', value: false }], { filler: '1' })
+        ).to.eql([{ id: 'one', value: false }]);
+
+        sets.dispose();
+        sets.register(now());
+        sets.restore([{ id: 'one', value: false }], { filler: '1' });
+
+        expect(ran()).to.eql(['b', 'c', 'd', 'f']);
+      });
     });
 
     it('should hand back the choices nothing answers to, and make the rest', (): void => {
