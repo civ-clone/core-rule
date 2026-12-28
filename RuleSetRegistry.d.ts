@@ -60,6 +60,18 @@ export type RuleSetChoice = {
   id: string;
   value: boolean | string;
 };
+/**
+ * What a set held that started on, for each version of the package that filled
+ * it (see `recordStarts`). Where one version was built more than once with
+ * different members, everything any of those builds started on.
+ */
+export type RuleSetStarts = {
+  [version: string]: string[];
+};
+/** The version of each package a save was made with, by package name. */
+export type PackageVersions = {
+  [name: string]: string;
+};
 /** A set, a choice or a rule as a UI would draw it, with what is beneath. */
 export type RuleSetDescription = {
   id: string;
@@ -104,9 +116,13 @@ export interface IRuleSetRegistry {
   entries(): RuleSet[];
   extend(id: string, ...members: RuleSetEntry[]): void;
   get(id: string): RuleSet | null;
+  recordStarts(id: string, packageName: string, starts: RuleSetStarts): void;
   register(...sets: RuleSet[]): void;
   reset(): void;
-  restore(choices: RuleSetChoice[]): RuleSetChoice[];
+  restore(
+    choices: RuleSetChoice[],
+    madeWith?: PackageVersions
+  ): RuleSetChoice[];
   roots(): RuleSet[];
   ruleRegistry(): RuleRegistry;
   set(id: string, on: boolean): void;
@@ -202,6 +218,8 @@ export declare class RuleSetRegistry implements IRuleSetRegistry {
   private _subscriptions;
   /** The rules this has switched off, each by id: the only ones it will switch back on. */
   private _switchedOff;
+  /** What each set started with on, by the package that filled it and its version: see `recordStarts`. */
+  private _starts;
   /** When each setting in `_values` was made, to tell an older one from a newer. */
   private _setAt;
   private _settings;
@@ -291,6 +309,11 @@ export declare class RuleSetRegistry implements IRuleSetRegistry {
    * A set switched as a whole is one line, not one per rule, so that
    * restoring it into a later version, where the set has gained a rule,
    * switches that rule with the rest.
+   *
+   * A plain set the player left with nothing on, though something in it starts
+   * on, is one switched off as a whole, whatever else in it started off
+   * (civ-clone/web-renderer#2432). One with everything on, some of which
+   * started so, is not said as a whole: what it gains starts as it is declared.
    */
   choices(): RuleSetChoice[];
   /**
@@ -298,8 +321,36 @@ export declare class RuleSetRegistry implements IRuleSetRegistry {
    * not be made, because nothing registered answers to the id any more: a
    * save from a build with a set this one lacks should load and say so, not
    * be refused.
+   *
+   * `madeWith` is for choices read from a save: the version of each package it
+   * was made with. A set that `recordStarts` shows was all off there is all off
+   * here, whatever it has gained since. Never given for choices being made now,
+   * as a host does when setting up a game: those mean what they say.
    */
-  restore(choices: RuleSetChoice[]): RuleSetChoice[];
+  restore(
+    choices: RuleSetChoice[],
+    madeWith?: PackageVersions
+  ): RuleSetChoice[];
+  /**
+   * Which members of the set `id` started on in each version of the package
+   * that fills it, for reading saves made before `choices()` said a set that
+   * is all off as a whole (civ-clone/web-renderer#2432).
+   *
+   * Those saves list what was switched off, one by one, which says nothing of
+   * the members the set has gained since: read alone, a list of all there was
+   * then looks the same as a list of some of what there is now. With what
+   * started on known, `restore` can tell. Only the versions such saves were
+   * made with are of any use, so a package's list never needs adding to.
+   */
+  recordStarts(id: string, packageName: string, starts: RuleSetStarts): void;
+  /**
+   * The plain sets that `choices`, made with these versions, left with nothing
+   * on: everything recorded as starting on was switched off, and nothing
+   * beneath was switched on. A version that isn't recorded says nothing.
+   */
+  private _whollyOff;
+  /** Whether `id` is a registered set, or is held by one. */
+  private _known;
   /** Everything back as the sets declare it. */
   reset(): void;
   /** The whole tree, from the sets no other holds, for a UI to draw. */
