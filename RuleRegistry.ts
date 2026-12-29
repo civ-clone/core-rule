@@ -324,13 +324,20 @@ export class RuleRegistry
 
   invalidateCache(rule: Rule | IConstructor<Rule>): void {
     const ruleType =
-      rule instanceof Rule
-        ? (rule.constructor as IConstructor<Rule>)
-        : (rule as IConstructor<Rule>);
+        rule instanceof Rule
+          ? (rule.constructor as IConstructor<Rule>)
+          : (rule as IConstructor<Rule>),
+      instance = rule instanceof Rule ? rule : ruleType.prototype;
 
-    this._cache.delete(ruleType);
-    this._enabled.delete(ruleType);
-    this._enabledAt.delete(ruleType);
+    // _ofType matches subclasses too, so a registration can change every
+    // cached ancestor's answer. Keep unrelated types' caches intact.
+    for (const cachedType of this._cache.keys()) {
+      if (cachedType === ruleType || instance instanceof cachedType) {
+        this._cache.delete(cachedType);
+        this._enabled.delete(cachedType);
+        this._enabledAt.delete(cachedType);
+      }
+    }
   }
 
   /**

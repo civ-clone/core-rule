@@ -226,10 +226,16 @@ class RuleRegistry extends EntityRegistry_1.EntityRegistry {
     invalidateCache(rule) {
         const ruleType = rule instanceof Rule_1.Rule
             ? rule.constructor
-            : rule;
-        this._cache.delete(ruleType);
-        this._enabled.delete(ruleType);
-        this._enabledAt.delete(ruleType);
+            : rule, instance = rule instanceof Rule_1.Rule ? rule : ruleType.prototype;
+        // _ofType matches subclasses too, so a registration can change every
+        // cached ancestor's answer. Keep unrelated types' caches intact.
+        for (const cachedType of this._cache.keys()) {
+            if (cachedType === ruleType || instance instanceof cachedType) {
+                this._cache.delete(cachedType);
+                this._enabled.delete(cachedType);
+                this._enabledAt.delete(cachedType);
+            }
+        }
     }
     /**
      * Plain loops rather than `filter().map()`.
